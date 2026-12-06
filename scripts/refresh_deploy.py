@@ -35,6 +35,14 @@ REQUIRED_DIST_FILES = {
     "data/latest.json",
 }
 FORBIDDEN_DIST_PARTS = {".git", "__pycache__", "data/runs"}
+KNOWN_PRIVATE_ROUTINE_SNIPPETS = (
+    "rogue-watchdog-health-monitor",
+    "rogue-pr-babysitter-loop",
+    "rogue-knowledge-",
+    "fixture-private-routine",
+    "fixture-household-brief",
+    "fixture-contingency-drill",
+)
 FORBIDDEN_TEXT_SNIPPETS = (
     str(ROOT),
     str(Path.home()),
@@ -45,6 +53,7 @@ FORBIDDEN_TEXT_SNIPPETS = (
     '"pid"',
     '"head"',
     '"telegram"',
+    *KNOWN_PRIVATE_ROUTINE_SNIPPETS,
 )
 ASSET_VERSION_LENGTH = 12
 
@@ -154,22 +163,32 @@ def find_json_keys(value: object, blocked: set[str], *, prefix: str = "") -> lis
 
 def snapshot_routine_names(payload: object) -> list[str]:
     if not isinstance(payload, dict):
-        return []
+        raise SystemExit("dist leak check failed; source snapshot must be a JSON object")
     hermes = payload.get("hermes")
     if not isinstance(hermes, dict):
-        return []
+        raise SystemExit("dist leak check failed; source snapshot hermes must be an object")
     cron_list = hermes.get("cron_list")
     if not isinstance(cron_list, dict):
-        return []
+        raise SystemExit("dist leak check failed; source snapshot hermes.cron_list must be an object")
     entries = cron_list.get("entries")
     if not isinstance(entries, list):
-        return []
+        raise SystemExit("dist leak check failed; source snapshot hermes.cron_list.entries must be a list")
     names: list[str] = []
-    for entry in entries:
+    for index, entry in enumerate(entries):
         if not isinstance(entry, dict):
+            raise SystemExit(
+                "dist leak check failed; source snapshot hermes.cron_list.entries"
+                f"[{index}] must be an object"
+            )
+        if "name" not in entry:
             continue
         name = entry.get("name")
-        if not isinstance(name, str) or len(name) < 8 or any(character.isspace() for character in name):
+        if not isinstance(name, str):
+            raise SystemExit(
+                "dist leak check failed; source snapshot hermes.cron_list.entries"
+                f"[{index}].name must be a string"
+            )
+        if len(name) < 8 or any(character.isspace() for character in name):
             continue
         if name not in names:
             names.append(name)
@@ -266,7 +285,7 @@ def validate_dist() -> None:
         for name in routine_names:
             if name in text:
                 raise SystemExit(
-                    f"dist leak check failed; routine name from the source snapshot is in {relpath}: {name}"
+                    f"dist leak check failed; routine name from the source snapshot is in {relpath}"
                 )
         for snippet in FORBIDDEN_TEXT_SNIPPETS:
             if snippet and snippet in text:

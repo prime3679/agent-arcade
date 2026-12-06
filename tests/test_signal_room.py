@@ -29,6 +29,37 @@ def command(stdout: str, *, ok: bool = True, returncode: int | None = 0):
     return {"ok": ok, "command": ["hermes"], "returncode": returncode, "stdout": stdout, "stderr": ""}
 
 
+def write_checked_dist(root: Path, html_extra: str) -> Path:
+    app = root / "app"
+    app.mkdir()
+    (app / "app.js").write_text("console.log('ok');\n", encoding="utf-8")
+    (app / "style.css").write_text("body { color: black; }\n", encoding="utf-8")
+    js = hashlib.sha256((app / "app.js").read_bytes()).hexdigest()[:12]
+    css = hashlib.sha256((app / "style.css").read_bytes()).hexdigest()[:12]
+    (app / "index.html").write_text(
+        "<!doctype html>\n"
+        f'<link rel="stylesheet" href="./style.css?v={css}">\n'
+        f'<script src="./app.js?v={js}"></script>\n'
+        f"{html_extra}\n",
+        encoding="utf-8",
+    )
+    dist = root / "dist"
+    (dist / "app").mkdir(parents=True)
+    (dist / "data").mkdir()
+    for name in ("index.html", "app.js", "style.css"):
+        (dist / "app" / name).write_text((app / name).read_text(encoding="utf-8"), encoding="utf-8")
+    (dist / "index.html").write_text('<!doctype html><a href="./app/">open</a>\n', encoding="utf-8")
+    (dist / "CNAME").write_text("arcade.adrianlumley.co\n", encoding="utf-8")
+    (dist / "data" / "latest.json").write_text("{}\n", encoding="utf-8")
+    data = root / "data"
+    data.mkdir()
+    (data / "latest.json").write_text(
+        json.dumps({"hermes": {"cron_list": {"entries": []}}}),
+        encoding="utf-8",
+    )
+    return dist
+
+
 class ProbeParsingTests(unittest.TestCase):
     def test_current_launchd_wording_is_up(self) -> None:
         probe = collect.parse_gateway_status(
@@ -113,7 +144,10 @@ class PublicBuildTests(unittest.TestCase):
             (app / "style.css").write_text("body { color: red; }\n", encoding="utf-8")
             data = root / "data" / "latest.json"
             data.parent.mkdir()
-            data.write_text(json.dumps({}), encoding="utf-8")
+            data.write_text(
+                json.dumps({"hermes": {"cron_list": {"entries": []}}}),
+                encoding="utf-8",
+            )
 
             original = (build.APP, build.DATA, build.DIST, refresh.DIST)
             try:
@@ -186,10 +220,96 @@ class PublicBuildTests(unittest.TestCase):
                 self.assertNotIn(missed, public_html.read_text(encoding="utf-8"))
                 refresh.validate_dist()
                 public_html.write_text(public_html.read_text(encoding="utf-8") + missed + "\n", encoding="utf-8")
-                with self.assertRaisesRegex(SystemExit, "routine name from the source snapshot"):
+                with self.assertRaises(SystemExit) as caught:
                     refresh.validate_dist()
+                message = str(caught.exception)
+                self.assertIn("routine name from the source snapshot is in app/index.html", message)
+                self.assertNotIn(missed, message)
             finally:
                 build.APP, build.DATA, build.DIST, refresh.DIST = original
+
+    def test_dist_rejects_the_static_routine_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            dist = write_checked_dist(root, "<!-- rogue-knowledge-retired -->")
+            (root / "data" / "latest.json").write_text(
+                json.dumps({"hermes": {"cron_list": {"entries": [{"name": "rogue-personal-site-loop"}]}}}),
+                encoding="utf-8",
+            )
+            original = refresh.DIST
+            try:
+                refresh.DIST = dist
+                with self.assertRaises(SystemExit) as caught:
+                    refresh.validate_dist()
+                message = str(caught.exception)
+                self.assertIn("app/index.html", message)
+                self.assertIn("rogue-knowledge-", message)
+                self.assertNotIn("rogue-knowledge-retired", message)
+            finally:
+                refresh.DIST = original
+
+    def test_dist_rejects_a_snapshot_without_the_expected_shape(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            dist = write_checked_dist(root, "<!-- knowledge base -->")
+            source = root / "data" / "latest.json"
+            original = refresh.DIST
+            try:
+                refresh.DIST = dist
+                source.write_text("{}\n", encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, "hermes must be an object"):
+                    refresh.validate_dist()
+                source.write_text(
+                    json.dumps({"hermes": {"cron_list": {"entries": "active"}}}),
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(SystemExit, "entries must be a list"):
+                    refresh.validate_dist()
+                source.write_text(
+                    json.dumps({"hermes": {"cron_list": {"entries": ["active"]}}}),
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(SystemExit, r"entries\[0\] must be an object"):
+                    refresh.validate_dist()
+                source.write_text(
+                    json.dumps({"hermes": {"cron_list": {"entries": [{"name": 12}]}}}),
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(SystemExit, r"entries\[0\].name must be a string"):
+                    refresh.validate_dist()
+                source.unlink()
+                with self.assertRaisesRegex(SystemExit, "source snapshot missing"):
+                    refresh.validate_dist()
+            finally:
+                refresh.DIST = original
+
+    def test_dist_accepts_an_empty_entry_list(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            dist = write_checked_dist(root, "<!-- knowledge base gateway Morning systems review -->")
+            source = root / "data" / "latest.json"
+            source.write_text(
+                json.dumps(
+                    {
+                        "hermes": {
+                            "cron_list": {
+                                "entries": [
+                                    {},
+                                    {"name": "gateway"},
+                                    {"name": "Morning systems review"},
+                                ]
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            original = refresh.DIST
+            try:
+                refresh.DIST = dist
+                refresh.validate_dist()
+            finally:
+                refresh.DIST = original
 
 
 class RetiredSurfaceTests(unittest.TestCase):
