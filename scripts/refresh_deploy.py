@@ -161,6 +161,50 @@ def find_json_keys(value: object, blocked: set[str], *, prefix: str = "") -> lis
     return matches
 
 
+def snapshot_routine_names(payload: object) -> list[str]:
+    if not isinstance(payload, dict):
+        raise SystemExit("dist leak check failed; source snapshot must be a JSON object")
+    hermes = payload.get("hermes")
+    if not isinstance(hermes, dict):
+        raise SystemExit("dist leak check failed; source snapshot hermes must be an object")
+    cron_list = hermes.get("cron_list")
+    if not isinstance(cron_list, dict):
+        raise SystemExit("dist leak check failed; source snapshot hermes.cron_list must be an object")
+    entries = cron_list.get("entries")
+    if not isinstance(entries, list):
+        raise SystemExit("dist leak check failed; source snapshot hermes.cron_list.entries must be a list")
+    names: list[str] = []
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise SystemExit(
+                "dist leak check failed; source snapshot hermes.cron_list.entries"
+                f"[{index}] must be an object"
+            )
+        if "name" not in entry:
+            continue
+        name = entry.get("name")
+        if not isinstance(name, str):
+            raise SystemExit(
+                "dist leak check failed; source snapshot hermes.cron_list.entries"
+                f"[{index}].name must be a string"
+            )
+        if len(name) < 8 or any(character.isspace() for character in name):
+            continue
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def load_source_snapshot() -> object:
+    source = DIST.parent / "data" / "latest.json"
+    if not source.is_file():
+        raise SystemExit(f"dist leak check failed; source snapshot missing: {source}")
+    try:
+        return json.loads(source.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"dist leak check failed; source snapshot is malformed: {exc}") from exc
+
+
 def validate_public_assets() -> None:
     index_path = DIST / "app" / "index.html"
     parser = PublicAssetParser()
@@ -231,14 +275,20 @@ def validate_dist() -> None:
     if latest_matches:
         raise SystemExit(f"dist leak check failed; blocked keys in dist/data/latest.json: {', '.join(latest_matches)}")
 
+    routine_names = snapshot_routine_names(load_source_snapshot())
     for path in files:
         try:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
+        relpath = path.relative_to(DIST).as_posix()
+        for name in routine_names:
+            if name in text:
+                raise SystemExit(
+                    f"dist leak check failed; routine name from the source snapshot is in {relpath}"
+                )
         for snippet in FORBIDDEN_TEXT_SNIPPETS:
             if snippet and snippet in text:
-                relpath = path.relative_to(DIST).as_posix()
                 raise SystemExit(f"dist leak check failed; found forbidden text in {relpath}: {snippet}")
 
     log("dist leak check passed")
