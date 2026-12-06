@@ -154,5 +154,23 @@ class PublicBuildTests(unittest.TestCase):
                 build.APP, build.DATA, build.DIST, refresh.DIST = original
 
 
+class RetiredSurfaceTests(unittest.TestCase):
+    def test_retired_arcade_surfaces_stay_deleted(self) -> None:
+        retired = (
+            "variants",
+            "variant-previews",
+            "scripts/arcade_theme.py",
+            "scripts/render_preview.py",
+            "scripts/render_status_card.py",
+            "agent-arcade-preview.png",
+            "agent-arcade-status.png",
+        )
+        present = [path for path in retired if (ROOT / path).exists()]
+        self.assertEqual(present, [])
+        contract = (ROOT / ".agent" / "contribution-contract.json").read_text(encoding="utf-8")
+        self.assertNotIn("variants/", contract)
+        self.assertNotIn("variant-previews/", contract)
+
+
 if __name__ == "__main__":
     unittest.main()
