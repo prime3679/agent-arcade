@@ -33,9 +33,7 @@
       "docs/",
       "scripts/",
       "tests/",
-      ".agent/",
-      "variants/",
-      "variant-previews/"
+      ".agent/"
     ],
     "protected_paths": [
       "app/",
