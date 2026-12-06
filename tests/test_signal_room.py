@@ -153,6 +153,44 @@ class PublicBuildTests(unittest.TestCase):
             finally:
                 build.APP, build.DATA, build.DIST, refresh.DIST = original
 
+    def test_dist_rejects_routine_names_from_the_source_snapshot(self) -> None:
+        missed = "rogue-personal-site-loop"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            app = root / "app"
+            app.mkdir()
+            (app / "index.html").write_text(
+                '<!doctype html>\n<link rel="stylesheet" href="./style.css">\n<script src="./app.js"></script>\n',
+                encoding="utf-8",
+            )
+            (app / "app.js").write_text("console.log('ok');\n", encoding="utf-8")
+            (app / "style.css").write_text("body { color: black; }\n", encoding="utf-8")
+            data = root / "data" / "latest.json"
+            data.parent.mkdir()
+            data.write_text(
+                json.dumps(
+                    {
+                        "generated_at": "2026-08-10T08:00:00-04:00",
+                        "hermes": {"cron_list": {"entries": [{"name": missed, "state": "active"}]}},
+                        "repo": {"clean": True},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            original = (build.APP, build.DATA, build.DIST, refresh.DIST)
+            try:
+                build.APP, build.DATA, build.DIST = app, data, root / "dist"
+                refresh.DIST = build.DIST
+                build.main()
+                public_html = build.DIST / "app" / "index.html"
+                self.assertNotIn(missed, public_html.read_text(encoding="utf-8"))
+                refresh.validate_dist()
+                public_html.write_text(public_html.read_text(encoding="utf-8") + missed + "\n", encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, "routine name from the source snapshot"):
+                    refresh.validate_dist()
+            finally:
+                build.APP, build.DATA, build.DIST, refresh.DIST = original
+
 
 class RetiredSurfaceTests(unittest.TestCase):
     def test_retired_arcade_surfaces_stay_deleted(self) -> None:
